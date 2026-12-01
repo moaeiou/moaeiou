@@ -152,7 +152,7 @@ func (h *mioOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) erro
 func (h *mioOutbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
-		return h.dialer.Dial(ctx, destination.String())
+		return h.dialer.DialEarly(ctx, destination.String())
 	case N.NetworkUDP:
 		conn, ip, err := h.ListenPacketWithDestination(ctx, destination)
 		if err != nil {
