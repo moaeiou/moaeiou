@@ -64,18 +64,17 @@ jobs:
           - nickname: "darwin-arm64v9.4-v2rayN"
             branch: "stable"
             os: "macos-latest"
-            extra: "GOOS=darwin GOARCH=arm64 GOARM64=v9.4,crypto"
+            extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v9.4,crypto"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
           - nickname: "darwin-arm64v8.5-v2rayN"
             branch: "stable"
             os: "macos-latest"
-            extra: "GOOS=darwin GOARCH=arm64 GOARM64=v8.5,crypto"
+            extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v8.5,crypto"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
           # For Windows
           - nickname: "windows-amd64v4-v2rayN.exe"
             branch: "stable"
-            os: "windows-latest"
-            extra: "GOOS=windows GOAMD64=v4"
+            extra: "CGO_ENABLED=1 GOOS=windows GOAMD64=v4 CC=x86_64-w64-mingw32-gcc"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
 
     steps:
@@ -98,6 +97,13 @@ jobs:
         if: matrix.branch == 'testing'
         run: |
           go get -u ./...
+
+      - name: Windows CGO
+        shell: bash
+        if: matrix.nickname == 'windows-amd64v4-v2rayN.exe'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
 
       - name: Arm64 GNU LibC
         shell: bash
@@ -124,14 +130,18 @@ jobs:
             .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
             | "\(.Old.Path)=\(.New.Path)@\(.New.Version)"')
           go mod edit "-replace=$quic_replace"
-          install -D mio-ci/.github/workflows/mio.go protocol/mio/mio.go
-          sed -i '/"github.com\/sagernet\/sing-box\/protocol\/mixed"/a\	"github.com/sagernet/sing-box/protocol/mio"' include/registry.go
-          sed -i '/^[[:space:]]*socks\.RegisterInbound(registry)$/a\	mio.RegisterInbound(registry)' include/registry.go
-          sed -i '/^[[:space:]]*socks\.RegisterOutbound(registry)$/a\	mio.RegisterOutbound(registry)' include/registry.go
+          mkdir -p protocol/mio
+          cp mio-ci/.github/workflows/mio.go protocol/mio/mio.go
+          perl -i -pe '
+            $_ .= "\t\"github.com/sagernet/sing-box/protocol/mio\"\n" if /"github\.com\/sagernet\/sing-box\/protocol\/mixed"/;
+            $_ .= "\tmio.RegisterInbound(registry)\n" if /^[[:space:]]*socks\.RegisterInbound\(registry\)$/;
+            $_ .= "\tmio.RegisterOutbound(registry)\n" if /^[[:space:]]*socks\.RegisterOutbound\(registry\)$/;
+          ' include/registry.go
           grep -Fq 'mio.RegisterInbound(registry)' include/registry.go
           grep -Fq 'mio.RegisterOutbound(registry)' include/registry.go
-          sed -i '/^func main() {$/i\import "github.com/sagernet/sing-box/protocol/mio"\n' cmd/sing-box/main.go
-          sed -i '/^func main() {$/a\	mio.RegisterCommand(mainCommand)' cmd/sing-box/main.go
+          perl -i -pe '
+            $_ = "import \"github.com/sagernet/sing-box/protocol/mio\"\n\n" . $_ . "\tmio.RegisterCommand(mainCommand)\n" if /^func main\(\) \{$/;
+          ' cmd/sing-box/main.go
           grep -Fq 'mio.RegisterCommand(mainCommand)' cmd/sing-box/main.go
           gofmt -w include/registry.go cmd/sing-box/main.go
           go get "github.com/orgmio/mio/client@$mio_version" "github.com/orgmio/mio/server@$mio_version" "github.com/orgmio/mio/cmd@$mio_version"
@@ -139,9 +149,9 @@ jobs:
       - name: Build!
         shell: bash
         run: |
-          sed -i 's/GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) go run/GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOAMD64= go run/' ./Makefile
+          perl -i -pe 's/GOOS=\$\(GOHOSTOS\) GOARCH=\$\(GOHOSTARCH\) go run/GOOS=\$(GOHOSTOS) GOARCH=\$(GOHOSTARCH) GOAMD64= GOARM64= go run/' ./Makefile
           VALE=$(go run ./cmd/internal/read_tag)
-          ${{ matrix.extra }} TAGS="${{ matrix.tag }}" VERSION="$VALE" make -j$(nproc)
+          ${{ matrix.extra }} TAGS="${{ matrix.tag }}" VERSION="$VALE" make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
           mv ./sing-box* ./sing-box-${{ matrix.branch }}-${{ matrix.nickname }}
 
       - name: UPX!
