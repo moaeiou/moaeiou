@@ -30,7 +30,7 @@ Copyright MoAEIOU All rights reserved. Licensed under the [MoPL](https://867678.
 
 ### GPG Keys
 
-GPG Hash(ECC Last Change:2026-10-19): `DA43BA0337CCADCC71F2A65149039A057354870C`
+GPG Hash(ECC Last Change:2026-12-10): `6C4D5C8D256D8956D176A1FF22CE99CEDC7E3E47`
 
 [View revoked certificates](https://github.com/moaeiou/moaeiou/tree/main/revocs)
 
