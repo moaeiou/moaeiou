@@ -41,7 +41,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@main
-      
+
       - name: Prepare
         shell: bash
         run: |
