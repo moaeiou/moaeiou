@@ -13,6 +13,7 @@ jobs:
   build:
     name: Build sing-box-${{ matrix.branch }}-${{ matrix.nickname }}
     runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
@@ -63,13 +64,13 @@ jobs:
           # For macOS
           - nickname: "darwin-arm64v9.4-v2rayN"
             branch: "stable"
-            os: "macos-latest"
-            extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v9.4,crypto"
+            container: "crazymax/osxcross:latest"
+            extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v9.4,crypto CC=oa64-clang"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
           - nickname: "darwin-arm64v8.5-v2rayN"
             branch: "stable"
-            os: "macos-latest"
-            extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v8.5,crypto"
+            container: "crazymax/osxcross:latest"
+            extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v8.5,crypto CC=oa64-clang"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
           # For Windows
           - nickname: "windows-amd64v4-v2rayN.exe"
