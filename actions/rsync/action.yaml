@@ -18,6 +18,17 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Ensure SSH and rsync
+      shell: bash
+      run: |
+        if ! command -v rsync >/dev/null 2>&1 || ! command -v ssh >/dev/null 2>&1; then
+          if [ "$(id -u)" -eq 0 ]; then
+            apt-get update && apt-get install -y rsync openssh-client
+          else
+            sudo apt-get update && sudo apt-get install -y rsync openssh-client
+          fi
+        fi
+
     - name: Setup SSH
       shell: bash
       run: |
