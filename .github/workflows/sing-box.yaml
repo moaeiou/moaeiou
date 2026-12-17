@@ -171,9 +171,50 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           
+      - name: Upload darwin artifact
+        if: ${{ matrix.container != '' }}
+        uses: actions/upload-artifact@main
+        with:
+          name: sing-box-${{ matrix.nickname }}
+          path: sing-box-${{ matrix.branch }}-${{ matrix.nickname }}*
+
       - name: Send to mirror
+        if: ${{ !matrix.container }}
         uses: moaeiou/moaeiou/actions/rsync@main
         with:
           local: sing-box-${{ matrix.branch }}-${{ matrix.nickname }}*
+          remote: sing-box/
+          key: ${{ secrets.SSH_KEY }}
+
+  mirror:
+    name: Mirror darwin builds
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download darwin artifacts
+        uses: actions/download-artifact@main
+        with:
+          pattern: sing-box-darwin-*
+          merge-multiple: true
+
+      - name: Restore permissions
+        id: check
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(sing-box-*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "has_files=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          chmod +x "${files[@]}"
+          echo "has_files=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Send to mirror
+        if: ${{ steps.check.outputs.has_files == 'yes' }}
+        uses: moaeiou/moaeiou/actions/rsync@main
+        with:
+          local: sing-box-*
           remote: sing-box/
           key: ${{ secrets.SSH_KEY }}
