@@ -82,6 +82,7 @@ jobs:
       - name: Clone source code
         shell: bash
         run: |
+          git config --global --add safe.directory '*'
           rm -rf */
           git clone --branch ${{ matrix.branch }} https://github.com/SagerNet/sing-box.git ./
           git pull
