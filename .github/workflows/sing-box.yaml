@@ -64,12 +64,12 @@ jobs:
           # For macOS
           - nickname: "darwin-arm64v9.4-v2rayN"
             branch: "stable"
-            container: "crazymax/osxcross:latest"
+            container: "ghcr.io/goreleaser/goreleaser-cross:latest"
             extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v9.4,crypto CC=oa64-clang"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
           - nickname: "darwin-arm64v8.5-v2rayN"
             branch: "stable"
-            container: "crazymax/osxcross:latest"
+            container: "ghcr.io/goreleaser/goreleaser-cross:latest"
             extra: "CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 GOARM64=v8.5,crypto CC=oa64-clang"
             tag: "with_quic with_wireguard with_utls with_clash_api with_gvisor tfogo_checklinkname0 badlinkname"
           # For Windows
