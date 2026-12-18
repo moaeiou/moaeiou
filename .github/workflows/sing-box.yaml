@@ -119,7 +119,9 @@ jobs:
         with:
           path: mio-ci
           persist-credentials: false
-          sparse-checkout: /.github/workflows/mio.go
+          sparse-checkout: |
+            /.github/workflows/mio.go
+            /.github/workflows/miolog/
           sparse-checkout-cone-mode: false
 
       - name: Register Mio
@@ -132,7 +134,16 @@ jobs:
             .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
             | "\(.Old.Path)=\(.New.Path)@\(.New.Version)"')
           go mod edit "-replace=$quic_replace"
-          mkdir -p protocol/mio
+          mkdir -p protocol/mio/miolog
+          cp mio-ci/.github/workflows/miolog/*.go protocol/mio/miolog/
+          # Redirect only Mio runtime logs, keeping the Go module cache untouched.
+          cp -R "$(jq -er .Dir <<< "$mio")" mio-src
+          chmod -R u+w mio-src
+          perl -i -pe '
+            s|"log/slog"|slog "github.com/sagernet/sing-box/protocol/mio/miolog"|;
+            s/slog\.Default\(\)\.Enabled\(context\.Background\(\), slog\.LevelDebug\)/slog.DebugEnabled(context.Background())/g;
+          ' mio-src/{client,protocol,server}/*.go
+          go mod edit -replace=github.com/orgmio/mio=./mio-src
           cp mio-ci/.github/workflows/mio.go protocol/mio/mio.go
           perl -i -pe '
             $_ .= "\t\"github.com/sagernet/sing-box/protocol/mio\"\n" if /"github\.com\/sagernet\/sing-box\/protocol\/mixed"/;
@@ -147,6 +158,7 @@ jobs:
           grep -Fq 'mio.RegisterCommand(mainCommand)' cmd/sing-box/main.go
           gofmt -w include/registry.go cmd/sing-box/main.go
           go get "github.com/orgmio/mio/client@$mio_version" "github.com/orgmio/mio/server@$mio_version" "github.com/orgmio/mio/cmd@$mio_version"
+          go test ./protocol/mio/...
 
       - name: Build!
         shell: bash

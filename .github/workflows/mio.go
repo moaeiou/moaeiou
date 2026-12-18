@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/mio/miolog"
 	"github.com/sagernet/sing/common/bufio"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -59,10 +60,11 @@ func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[inboundOptions](registry, protocolType, newInbound)
 }
 
-func newInbound(_ context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options inboundOptions) (adapter.Inbound, error) {
+func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options inboundOptions) (adapter.Inbound, error) {
 	if options.ListenPort == 0 || options.Dest == "" {
 		return nil, errors.New("mio requires listen_port and dest")
 	}
+	miolog.Configure(ctx)
 	srv, err := server.New(config.Inbound{
 		Listen:     options.Listen,
 		ListenPort: int(options.ListenPort),
@@ -126,6 +128,7 @@ func newOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag
 	if err != nil {
 		return nil, err
 	}
+	miolog.Configure(ctx)
 	return &mioOutbound{
 		Adapter:      outbound.NewAdapter(protocolType, tag, []string{N.NetworkTCP, N.NetworkUDP}, nil),
 		dns:          service.FromContext[adapter.DNSRouter](ctx),
