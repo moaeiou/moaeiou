@@ -3,8 +3,11 @@ package mio
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"strings"
+	"sync/atomic"
 
 	"github.com/orgmio/mio/client"
 	"github.com/orgmio/mio/cmd"
@@ -16,7 +19,6 @@ import (
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing-box/protocol/mio/miolog"
 	"github.com/sagernet/sing/common/bufio"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -64,7 +66,7 @@ func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger,
 	if options.ListenPort == 0 || options.Dest == "" {
 		return nil, errors.New("mio requires listen_port and dest")
 	}
-	miolog.Configure(ctx)
+	configureLog(ctx)
 	srv, err := server.New(config.Inbound{
 		Listen:     options.Listen,
 		ListenPort: int(options.ListenPort),
@@ -128,7 +130,7 @@ func newOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag
 	if err != nil {
 		return nil, err
 	}
-	miolog.Configure(ctx)
+	configureLog(ctx)
 	return &mioOutbound{
 		Adapter:      outbound.NewAdapter(protocolType, tag, []string{N.NetworkTCP, N.NetworkUDP}, nil),
 		dns:          service.FromContext[adapter.DNSRouter](ctx),
@@ -241,4 +243,81 @@ func (h *mioOutbound) realUDPAddress(ip netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+type runtimeLog struct{}
+
+func init() {
+	client.MioLog = runtimeLog{}
+	protocol.MioLog = runtimeLog{}
+	server.MioLog = runtimeLog{}
+}
+
+// Only the embedded Mio packages use this logger. Leave the process slog default alone.
+type sink struct {
+	log.Factory
+	log.ContextLogger
+}
+
+var current atomic.Pointer[sink]
+
+func configureLog(ctx context.Context) {
+	f := service.FromContext[log.Factory](ctx)
+	if f != nil {
+		current.Store(&sink{f, f.Logger()})
+	}
+}
+
+func enabled(level log.Level) log.ContextLogger {
+	f := current.Load()
+	if f == nil || f.Level() < level {
+		return nil
+	}
+	return f.ContextLogger
+}
+
+func (runtimeLog) DebugEnabled(context.Context) bool { return enabled(log.LevelDebug) != nil }
+
+func message(msg string, args []any) string {
+	if len(args) == 0 {
+		return msg
+	}
+	var b strings.Builder
+	b.WriteString(msg)
+	for len(args) >= 2 {
+		fmt.Fprintf(&b, " %v=%v", args[0], args[1])
+		args = args[2:]
+	}
+	if len(args) > 0 {
+		fmt.Fprint(&b, " ", args[0])
+	}
+	return b.String()
+}
+
+func (runtimeLog) Debug(msg string, args ...any) {
+	if l := enabled(log.LevelDebug); l != nil {
+		l.Debug(message(msg, args))
+	}
+}
+
+func (l runtimeLog) Info(msg string, args ...any) { l.InfoContext(context.Background(), msg, args...) }
+
+func (runtimeLog) InfoContext(ctx context.Context, msg string, args ...any) {
+	if l := enabled(log.LevelInfo); l != nil {
+		l.InfoContext(ctx, message(msg, args))
+	}
+}
+
+func (l runtimeLog) Warn(msg string, args ...any) { l.WarnContext(context.Background(), msg, args...) }
+
+func (runtimeLog) WarnContext(ctx context.Context, msg string, args ...any) {
+	if l := enabled(log.LevelWarn); l != nil {
+		l.WarnContext(ctx, message(msg, args))
+	}
+}
+
+func (runtimeLog) Error(msg string, args ...any) {
+	if l := enabled(log.LevelError); l != nil {
+		l.Error(message(msg, args))
+	}
 }

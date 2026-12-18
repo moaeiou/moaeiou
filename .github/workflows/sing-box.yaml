@@ -121,7 +121,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /.github/workflows/mio.go
-            /.github/workflows/miolog/
+            /.github/workflows/mio_test.go
           sparse-checkout-cone-mode: false
 
       - name: Register Mio
@@ -134,17 +134,33 @@ jobs:
             .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
             | "\(.Old.Path)=\(.New.Path)@\(.New.Version)"')
           go mod edit "-replace=$quic_replace"
-          mkdir -p protocol/mio/miolog
-          cp mio-ci/.github/workflows/miolog/*.go protocol/mio/miolog/
+          mkdir -p protocol/mio
+          cp mio-ci/.github/workflows/{mio.go,mio_test.go} protocol/mio/
           # Redirect only Mio runtime logs, keeping the Go module cache untouched.
           cp -R "$(jq -er .Dir <<< "$mio")" mio-src
           chmod -R u+w mio-src
-          perl -i -pe '
-            s|"log/slog"|slog "github.com/sagernet/sing-box/protocol/mio/miolog"|;
-            s/slog\.Default\(\)\.Enabled\(context\.Background\(\), slog\.LevelDebug\)/slog.DebugEnabled(context.Background())/g;
-          ' mio-src/{client,protocol,server}/*.go
+          # The adapter imports these packages, so inject a logger without importing it back.
+          for pkg in client protocol server; do
+            cat > "mio-src/$pkg/log_bridge.go" <<EOF
+          package $pkg
+          import "context"
+          var MioLog interface {
+            DebugEnabled(context.Context) bool
+            Debug(string, ...any)
+            Info(string, ...any)
+            InfoContext(context.Context, string, ...any)
+            Warn(string, ...any)
+            WarnContext(context.Context, string, ...any)
+            Error(string, ...any)
+          }
+          EOF
+            perl -i -pe '
+              /^\s*"log\/slog"\s*$/ and $_ = "";
+              s/slog\.Default\(\)\.Enabled\(context\.Background\(\), slog\.LevelDebug\)/MioLog.DebugEnabled(context.Background())/g;
+              s/\bslog\./MioLog./g;
+            ' mio-src/"$pkg"/*.go
+          done
           go mod edit -replace=github.com/orgmio/mio=./mio-src
-          cp mio-ci/.github/workflows/mio.go protocol/mio/mio.go
           perl -i -pe '
             $_ .= "\t\"github.com/sagernet/sing-box/protocol/mio\"\n" if /"github\.com\/sagernet\/sing-box\/protocol\/mixed"/;
             $_ .= "\tmio.RegisterInbound(registry)\n" if /^[[:space:]]*socks\.RegisterInbound\(registry\)$/;

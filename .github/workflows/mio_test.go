@@ -1,4 +1,4 @@
-package miolog
+package mio
 
 import (
 	"bytes"
@@ -16,6 +16,7 @@ func TestLevels(t *testing.T) {
 	for _, level := range []string{"info", "warn", "error", "disabled"} {
 		t.Run(level, func(t *testing.T) {
 			var buf bytes.Buffer
+			t.Cleanup(func() { current.Store(nil) })
 			ctx := context.Background()
 			f, err := log.New(log.Options{Context: ctx, DefaultWriter: &buf, BaseTime: time.Now(), Options: option.LogOptions{Level: level, Disabled: level == "disabled"}})
 			if err != nil {
@@ -25,11 +26,11 @@ func TestLevels(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			Configure(service.ContextWith[log.Factory](ctx, f))
-			InfoContext(ctx, "starting TLS handshake", "peer", "test")
-			InfoContext(ctx, "QUIC handshake complete")
-			WarnContext(ctx, "dial failed", "stage", "handshake")
-			Error("connection error")
+			configureLog(service.ContextWith[log.Factory](ctx, f))
+			runtimeLog{}.InfoContext(ctx, "starting TLS handshake", "peer", "test")
+			runtimeLog{}.InfoContext(ctx, "QUIC handshake complete")
+			runtimeLog{}.WarnContext(ctx, "dial failed", "stage", "handshake")
+			runtimeLog{}.Error("connection error")
 			s := buf.String()
 			if strings.Contains(s, "TLS handshake") != (level == "info") || strings.Contains(s, "QUIC handshake") != (level == "info") || strings.Contains(s, "dial failed stage=handshake") != (level == "info" || level == "warn") || strings.Contains(s, "connection error") != (level != "disabled") {
 				t.Fatalf("unexpected output %q", s)
