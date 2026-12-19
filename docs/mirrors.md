@@ -17,6 +17,7 @@ We have some mirrors, Addr:
 | Los Angeles, CA, U.S. | `https://la.867678.xyz/` | Tier 1 but not support IPV6 |
 | Sydney, NSWales, AUS. | `https://au.867678.xyz/` | Tier 2 , sync every hour    |
 | Osaka, Kansai, Japan  | `https://ki.867678.xyz/` | Tier 2 , sync every hour    |
+| Hong Kong SAR, China  | `https://hk.867678.xyz/` | Tier 2 , sync every hour    |
 
 ## 💁 How to use?
 
