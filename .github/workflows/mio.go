@@ -123,9 +123,22 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 		return nil
 	}
 	ctx, cancel := context.WithCancel(scope.Context())
+	var quicPC net.PacketConn
+	var quicTr *quic.Transport
 	var quicLn *quic.Listener
 	if h.tlsConf != nil {
-		ln, err := quic.ListenAddr(h.listenAddr, h.tlsConf, protocol.DefaultQUICConfig())
+		pc, err := net.ListenPacket("udp", h.listenAddr)
+		if err == nil {
+			tr := &quic.Transport{Conn: pc}
+			ln, lerr := tr.Listen(h.tlsConf, protocol.DefaultQUICConfig())
+			if lerr != nil {
+				_ = tr.Close()
+				_ = pc.Close()
+				err = lerr
+			} else {
+				quicPC, quicTr, quicLn = pc, tr, ln
+			}
+		}
 		if err != nil {
 			if h.transport == "auto" {
 				h.logger.WarnContext(ctx, "mio UDP inbound unavailable, continuing with TCP only: ", err)
@@ -133,8 +146,6 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 				cancel()
 				return err
 			}
-		} else {
-			quicLn = ln
 		}
 	}
 	var wg sync.WaitGroup
@@ -169,6 +180,9 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 	scope.Add(func() error {
 		cancel()
 		wg.Wait()
+		if quicTr != nil {
+			return errors.Join(quicTr.Close(), quicPC.Close())
+		}
 		return nil
 	})
 	return nil
