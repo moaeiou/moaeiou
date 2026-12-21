@@ -2,16 +2,20 @@ package mio
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
-	"strings"
+	"os"
+	"strconv"
+	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/apernet/quic-go"
 	"github.com/orgmio/mio/client"
-	"github.com/orgmio/mio/cmd"
-	"github.com/orgmio/mio/config"
+	"github.com/orgmio/mio/command"
 	"github.com/orgmio/mio/protocol"
 	"github.com/orgmio/mio/server"
 	"github.com/sagernet/sing-box/adapter"
@@ -33,20 +37,26 @@ func RegisterCommand(root *cobra.Command) {
 		Use:   protocolType,
 		Short: "Mio utilities",
 	}
-	mio.AddCommand(&cobra.Command{
-		Use:   "keygen",
-		Short: "Generate a server key pair",
-		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			return cmd.Keygen()
-		},
-	})
+	mio.AddCommand(command.Keygen())
 	root.AddCommand(mio)
+}
+
+func normalizeTransport(s string) (string, error) {
+	if s == "" {
+		return "auto", nil
+	}
+	switch s {
+	case "auto", "tcp", "udp":
+		return s, nil
+	default:
+		return "", errors.New("mio transport must be auto, tcp or udp")
+	}
 }
 
 type inboundOptions struct {
 	Listen     string `json:"listen,omitempty"`
 	ListenPort uint16 `json:"listen_port"`
+	Transport  string `json:"transport,omitempty"`
 	Dest       string `json:"dest"`
 	DestPort   uint16 `json:"dest_port,omitempty"`
 	PrivateKey string `json:"private_key"`
@@ -54,8 +64,13 @@ type inboundOptions struct {
 
 type mioInbound struct {
 	inbound.Adapter
-	server *server.Server
-	logger log.ContextLogger
+	listenAddr string
+	dest       string
+	destAddr   string
+	transport  string
+	protoSrv   *protocol.Server
+	tlsConf    *tls.Config
+	logger     log.ContextLogger
 }
 
 func RegisterInbound(registry *inbound.Registry) {
@@ -66,18 +81,41 @@ func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger,
 	if options.ListenPort == 0 || options.Dest == "" {
 		return nil, errors.New("mio requires listen_port and dest")
 	}
-	configureLog(ctx)
-	srv, err := server.New(config.Inbound{
-		Listen:     options.Listen,
-		ListenPort: int(options.ListenPort),
-		Dest:       options.Dest,
-		DestPort:   int(options.DestPort),
-		PrivateKey: options.PrivateKey,
-	})
+	transport, err := normalizeTransport(options.Transport)
 	if err != nil {
 		return nil, err
 	}
-	return &mioInbound{Adapter: inbound.NewAdapter(protocolType, tag), server: srv, logger: logger}, nil
+	destPort := options.DestPort
+	if destPort == 0 {
+		destPort = options.ListenPort
+	}
+	configureLog(ctx)
+	var protoSrv *protocol.Server
+	if transport == "auto" || transport == "tcp" {
+		protoSrv, err = protocol.NewServer(options.PrivateKey, func(sctx context.Context, c *protocol.Conn) error {
+			return protocol.ServeH2(sctx, c.Tunnel(nil), nil)
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	var tlsConf *tls.Config
+	if transport == "auto" || transport == "udp" {
+		tlsConf, err = protocol.QUICServerTLS(options.PrivateKey, options.Dest)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &mioInbound{
+		Adapter:    inbound.NewAdapter(protocolType, tag),
+		listenAddr: net.JoinHostPort(options.Listen, strconv.Itoa(int(options.ListenPort))),
+		dest:       options.Dest,
+		destAddr:   net.JoinHostPort(options.Dest, strconv.Itoa(int(destPort))),
+		transport:  transport,
+		protoSrv:   protoSrv,
+		tlsConf:    tlsConf,
+		logger:     logger,
+	}, nil
 }
 
 func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -85,21 +123,52 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 		return nil
 	}
 	ctx, cancel := context.WithCancel(scope.Context())
-	if err := h.server.Start(ctx); err != nil {
-		cancel()
-		return err
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer cancel()
-		if err := h.server.Serve(ctx); err != nil {
-			h.logger.ErrorContext(ctx, "serve mio: ", err)
+	var quicLn *quic.Listener
+	if h.tlsConf != nil {
+		ln, err := quic.ListenAddr(h.listenAddr, h.tlsConf, protocol.DefaultQUICConfig())
+		if err != nil {
+			if h.transport == "auto" {
+				h.logger.WarnContext(ctx, "mio UDP inbound unavailable, continuing with TCP only: ", err)
+			} else {
+				cancel()
+				return err
+			}
+		} else {
+			quicLn = ln
 		}
-	}()
+	}
+	var wg sync.WaitGroup
+	if h.protoSrv != nil {
+		h.logger.InfoContext(ctx, "mio TCP inbound listening at ", h.listenAddr)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := server.Listen(ctx, h.listenAddr, h.destAddr, func() server.Session {
+				return h.protoSrv.Session()
+			})
+			if err != nil && ctx.Err() == nil {
+				h.logger.ErrorContext(ctx, "serve mio tcp: ", err)
+			}
+		}()
+	}
+	if quicLn != nil {
+		h.logger.InfoContext(ctx, "mio QUIC inbound listening at ", h.listenAddr)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := server.ServeQUIC(ctx, quicLn, h.dest, h.destAddr, nil)
+			if err != nil && ctx.Err() == nil {
+				if h.transport == "auto" {
+					h.logger.WarnContext(ctx, "mio QUIC inbound stopped, continuing with TCP only: ", err)
+				} else {
+					h.logger.ErrorContext(ctx, "serve mio quic: ", err)
+				}
+			}
+		}()
+	}
 	scope.Add(func() error {
 		cancel()
-		<-done
+		wg.Wait()
 		return nil
 	})
 	return nil
@@ -107,13 +176,14 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 
 type outboundOptions struct {
 	option.ServerOptions
+	Transport string `json:"transport,omitempty"`
 	Dest      string `json:"dest"`
 	PublicKey string `json:"public_key"`
 }
 
 type mioOutbound struct {
 	outbound.Adapter
-	dialer       *client.Dialer
+	router       *client.Router
 	dns          adapter.DNSRouter
 	dnsTransport adapter.DNSTransportManager
 }
@@ -126,30 +196,34 @@ func newOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag
 	if options.Server == "" || options.ServerPort == 0 || options.Dest == "" {
 		return nil, errors.New("mio requires server, server_port and dest")
 	}
-	key, err := protocol.ParsePublicKey(options.PublicKey)
+	transport, err := normalizeTransport(options.Transport)
 	if err != nil {
 		return nil, err
 	}
+	if _, err := protocol.NewClient(options.PublicKey); err != nil {
+		return nil, err
+	}
 	configureLog(ctx)
+	router, err := client.NewRouter(client.RouterConfig{
+		Transport: transport,
+		Server:    net.JoinHostPort(options.Server, strconv.Itoa(int(options.ServerPort))),
+		Dest:      options.Dest,
+		PublicKey: options.PublicKey,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &mioOutbound{
 		Adapter:      outbound.NewAdapter(protocolType, tag, []string{N.NetworkTCP, N.NetworkUDP}, nil),
+		router:       router,
 		dns:          service.FromContext[adapter.DNSRouter](ctx),
 		dnsTransport: service.FromContext[adapter.DNSTransportManager](ctx),
-		dialer: client.NewDialer(protocol.Peer{
-			Server:     options.Server,
-			ServerPort: int(options.ServerPort),
-			Dest:       options.Dest,
-			PublicKey:  key,
-		}),
 	}, nil
 }
 
 func (h *mioOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	if stage == adapter.StartStateStart {
-		scope.Add(func() error {
-			h.dialer.Close()
-			return nil
-		})
+	if stage == adapter.StartStateInitialize {
+		scope.Add(h.router.Close)
 	}
 	return nil
 }
@@ -157,7 +231,7 @@ func (h *mioOutbound) Start(stage adapter.StartStage, scope *adapter.Scope) erro
 func (h *mioOutbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
-		return h.dialer.DialEarly(ctx, destination.String())
+		return h.router.DialTCP(ctx, destination.String())
 	case N.NetworkUDP:
 		conn, ip, err := h.ListenPacketWithDestination(ctx, destination)
 		if err != nil {
@@ -188,23 +262,11 @@ func (h *mioOutbound) ListenPacketWithDestination(ctx context.Context, destinati
 	if err != nil {
 		return nil, netip.Addr{}, err
 	}
-	conn, err := h.dialer.ListenUDP(ctx)
+	assoc, err := h.router.OpenUDP(ctx)
 	if err != nil {
 		return nil, netip.Addr{}, err
 	}
-	return &mioPacketConn{PacketConn: conn, realIP: h.realUDPAddress}, ip, nil
-}
-
-type mioPacketConn struct {
-	net.PacketConn
-	realIP func(netip.Addr) bool
-}
-
-func (c *mioPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
-	if addr == nil || !c.realIP(M.SocksaddrFromNet(addr).Addr) {
-		return 0, errors.New("mio UDP packet requires a real destination IP")
-	}
-	return c.PacketConn.WriteTo(p, addr)
+	return newPacketConn(assoc, h.realUDPAddress), ip, nil
 }
 
 func (h *mioOutbound) resolveUDP(ctx context.Context, destination M.Socksaddr) (netip.Addr, error) {
@@ -245,15 +307,196 @@ func (h *mioOutbound) realUDPAddress(ip netip.Addr) bool {
 	return true
 }
 
-type runtimeLog struct{}
-
-func init() {
-	client.MioLog = runtimeLog{}
-	protocol.MioLog = runtimeLog{}
-	server.MioLog = runtimeLog{}
+type mioPacket struct {
+	data []byte
+	src  netip.AddrPort
+	err  error
 }
 
-// Only the embedded Mio packages use this logger. Leave the process slog default alone.
+type mioPacketConn struct {
+	assoc         client.Association
+	realIP        func(netip.Addr) bool
+	rx            chan mioPacket
+	closed        chan struct{}
+	readOnce      sync.Once
+	closeOnce     sync.Once
+	closeErr      error
+	readDeadline  packetDeadline
+	writeDeadline packetDeadline
+}
+
+func newPacketConn(assoc client.Association, realIP func(netip.Addr) bool) *mioPacketConn {
+	return &mioPacketConn{
+		assoc:  assoc,
+		realIP: realIP,
+		rx:     make(chan mioPacket, 16),
+		closed: make(chan struct{}),
+	}
+}
+
+func (c *mioPacketConn) readLoop() {
+	defer close(c.rx)
+	buf := make([]byte, 65535)
+	for {
+		n, src, err := c.assoc.Receive(buf)
+		if err != nil {
+			select {
+			case c.rx <- mioPacket{err: err}:
+			case <-c.closed:
+			}
+			return
+		}
+		data := make([]byte, n)
+		copy(data, buf[:n])
+		select {
+		case c.rx <- mioPacket{data: data, src: src}:
+		case <-c.closed:
+			return
+		}
+	}
+}
+
+func (c *mioPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	for {
+		expired := c.readDeadline.wait()
+		if err := c.check(expired); err != nil {
+			return 0, nil, err
+		}
+		c.readOnce.Do(func() { go c.readLoop() })
+		select {
+		case <-c.closed:
+			return 0, nil, net.ErrClosed
+		case <-expired:
+			return 0, nil, os.ErrDeadlineExceeded
+		case pkt, ok := <-c.rx:
+			if !ok {
+				return 0, nil, net.ErrClosed
+			}
+			if pkt.err != nil {
+				return 0, nil, pkt.err
+			}
+			if !pkt.src.IsValid() || pkt.src.Port() == 0 {
+				continue
+			}
+			ap := netip.AddrPortFrom(pkt.src.Addr().Unmap(), pkt.src.Port())
+			return copy(p, pkt.data), net.UDPAddrFromAddrPort(ap), nil
+		}
+	}
+}
+
+func (c *mioPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	expired := c.writeDeadline.wait()
+	if err := c.check(expired); err != nil {
+		return 0, err
+	}
+	if addr == nil {
+		return 0, errors.New("mio UDP packet requires a real destination IP")
+	}
+	dst := M.SocksaddrFromNet(addr)
+	if dst.Port == 0 || !c.realIP(dst.Addr) {
+		return 0, errors.New("mio UDP packet requires a real destination IP")
+	}
+	target := netip.AddrPortFrom(dst.Addr.Unmap(), dst.Port)
+	if err := c.assoc.Send(target.String(), p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (c *mioPacketConn) Close() error {
+	c.closeOnce.Do(func() {
+		close(c.closed)
+		c.readDeadline.set(time.Time{})
+		c.writeDeadline.set(time.Time{})
+		c.closeErr = c.assoc.Close()
+	})
+	return c.closeErr
+}
+
+func (*mioPacketConn) LocalAddr() net.Addr { return &net.UDPAddr{IP: net.IPv4zero} }
+
+func (c *mioPacketConn) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
+}
+
+func (c *mioPacketConn) SetReadDeadline(t time.Time) error {
+	return c.setDeadline(&c.readDeadline, t)
+}
+
+func (c *mioPacketConn) SetWriteDeadline(t time.Time) error {
+	return c.setDeadline(&c.writeDeadline, t)
+}
+
+func (c *mioPacketConn) setDeadline(d *packetDeadline, t time.Time) error {
+	d.set(t)
+	if err := c.check(nil); err != nil {
+		d.set(time.Time{})
+		return err
+	}
+	return nil
+}
+
+func (c *mioPacketConn) check(expired <-chan struct{}) error {
+	select {
+	case <-c.closed:
+		return net.ErrClosed
+	case <-expired:
+		return os.ErrDeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+type packetDeadline struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	expired chan struct{}
+}
+
+func (d *packetDeadline) wait() <-chan struct{} {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.expired == nil {
+		d.expired = make(chan struct{})
+	}
+	return d.expired
+}
+
+func (d *packetDeadline) set(t time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.timer != nil {
+		if !d.timer.Stop() {
+			<-d.expired
+		}
+		d.timer = nil
+	}
+	select {
+	case <-d.expired:
+		d.expired = nil
+	default:
+	}
+	if t.IsZero() {
+		return
+	}
+	if d.expired == nil {
+		d.expired = make(chan struct{})
+	}
+	ch := d.expired
+	if delay := time.Until(t); delay > 0 {
+		d.timer = time.AfterFunc(delay, func() { close(ch) })
+	} else {
+		close(ch)
+	}
+}
+
+func init() {
+	server.MioLog = logServer
+}
+
 type sink struct {
 	log.Factory
 	log.ContextLogger
@@ -262,62 +505,15 @@ type sink struct {
 var current atomic.Pointer[sink]
 
 func configureLog(ctx context.Context) {
-	f := service.FromContext[log.Factory](ctx)
-	if f != nil {
+	if f := service.FromContext[log.Factory](ctx); f != nil {
 		current.Store(&sink{f, f.Logger()})
 	}
 }
 
-func enabled(level log.Level) log.ContextLogger {
+func logServer(format string, args ...any) {
 	f := current.Load()
-	if f == nil || f.Level() < level {
-		return nil
+	if f == nil || f.Level() < log.LevelWarn {
+		return
 	}
-	return f.ContextLogger
-}
-
-func (runtimeLog) DebugEnabled(context.Context) bool { return enabled(log.LevelDebug) != nil }
-
-func message(msg string, args []any) string {
-	if len(args) == 0 {
-		return msg
-	}
-	var b strings.Builder
-	b.WriteString(msg)
-	for len(args) >= 2 {
-		fmt.Fprintf(&b, " %v=%v", args[0], args[1])
-		args = args[2:]
-	}
-	if len(args) > 0 {
-		fmt.Fprint(&b, " ", args[0])
-	}
-	return b.String()
-}
-
-func (runtimeLog) Debug(msg string, args ...any) {
-	if l := enabled(log.LevelDebug); l != nil {
-		l.Debug(message(msg, args))
-	}
-}
-
-func (l runtimeLog) Info(msg string, args ...any) { l.InfoContext(context.Background(), msg, args...) }
-
-func (runtimeLog) InfoContext(ctx context.Context, msg string, args ...any) {
-	if l := enabled(log.LevelInfo); l != nil {
-		l.InfoContext(ctx, message(msg, args))
-	}
-}
-
-func (l runtimeLog) Warn(msg string, args ...any) { l.WarnContext(context.Background(), msg, args...) }
-
-func (runtimeLog) WarnContext(ctx context.Context, msg string, args ...any) {
-	if l := enabled(log.LevelWarn); l != nil {
-		l.WarnContext(ctx, message(msg, args))
-	}
-}
-
-func (runtimeLog) Error(msg string, args ...any) {
-	if l := enabled(log.LevelError); l != nil {
-		l.Error(message(msg, args))
-	}
+	f.Warn(fmt.Sprintf(format, args...))
 }

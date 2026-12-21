@@ -127,39 +127,35 @@ jobs:
       - name: Register Mio
         shell: bash
         run: |
-          mio=$(GOPROXY=direct go mod download -json github.com/orgmio/mio@main)
+          mio=$(GOPROXY=direct go mod download -json github.com/orgmio/mio@nightly)
           mio_version=$(jq -er .Version <<< "$mio")
           mio_mod=$(jq -er .GoMod <<< "$mio")
           quic_replace=$(go mod edit -json "$mio_mod" | jq -er '
             .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
             | "\(.Old.Path)=\(.New.Path)@\(.New.Version)"')
+          quic_version=$(go mod edit -json "$mio_mod" | jq -er '
+            .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
+            | .New.Version')
           go mod edit "-replace=$quic_replace"
           mkdir -p protocol/mio
           cp mio-ci/.github/workflows/{mio.go,mio_test.go} protocol/mio/
-          # Redirect only Mio runtime logs, keeping the Go module cache untouched.
+          # Redirect only Mio server runtime logs, keeping the Go module cache untouched.
           cp -R "$(jq -er .Dir <<< "$mio")" mio-src
           chmod -R u+w mio-src
-          # The adapter imports these packages, so inject a logger without importing it back.
-          for pkg in client protocol server; do
-            cat > "mio-src/$pkg/log_bridge.go" <<EOF
-          package $pkg
-          import "context"
-          var MioLog interface {
-            DebugEnabled(context.Context) bool
-            Debug(string, ...any)
-            Info(string, ...any)
-            InfoContext(context.Context, string, ...any)
-            Warn(string, ...any)
-            WarnContext(context.Context, string, ...any)
-            Error(string, ...any)
-          }
-          EOF
+          for f in mio-src/server/*.go; do
+            case "$f" in *_test.go) continue ;; esac
             perl -i -pe '
-              /^\s*"log\/slog"\s*$/ and $_ = "";
-              s/slog\.Default\(\)\.Enabled\(context\.Background\(\), slog\.LevelDebug\)/MioLog.DebugEnabled(context.Background())/g;
-              s/\bslog\./MioLog./g;
-            ' mio-src/"$pkg"/*.go
+              /^\s*"log"\s*$/ and $_ = "";
+              s/\blog\.Printf\(/MioLog(/g;
+            ' "$f"
           done
+          cat > mio-src/server/log_bridge.go <<'EOF'
+          package server
+          import "log"
+          var MioLog = log.Printf
+          EOF
+          grep -Fq 'MioLog(' mio-src/server/listen.go
+          grep -Fq 'MioLog(' mio-src/server/quic.go
           go mod edit -replace=github.com/orgmio/mio=./mio-src
           perl -i -pe '
             $_ .= "\t\"github.com/sagernet/sing-box/protocol/mio\"\n" if /"github\.com\/sagernet\/sing-box\/protocol\/mixed"/;
@@ -173,7 +169,12 @@ jobs:
           ' cmd/sing-box/main.go
           grep -Fq 'mio.RegisterCommand(mainCommand)' cmd/sing-box/main.go
           gofmt -w include/registry.go cmd/sing-box/main.go
-          go get "github.com/orgmio/mio/client@$mio_version" "github.com/orgmio/mio/server@$mio_version" "github.com/orgmio/mio/cmd@$mio_version"
+          go get \
+            "github.com/apernet/quic-go@$quic_version" \
+            "github.com/orgmio/mio/client@$mio_version" \
+            "github.com/orgmio/mio/command@$mio_version" \
+            "github.com/orgmio/mio/protocol@$mio_version" \
+            "github.com/orgmio/mio/server@$mio_version"
           go test ./protocol/mio/...
 
       - name: Build!
