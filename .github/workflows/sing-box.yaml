@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     name: Build sing-box-${{ matrix.branch }}-${{ matrix.nickname }}
-    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    runs-on: 'ubuntu-latest'
     container: ${{ matrix.container }}
     strategy:
       fail-fast: false
@@ -127,7 +127,7 @@ jobs:
       - name: Register Mio
         shell: bash
         run: |
-          mio=$(GOPROXY=direct go mod download -json github.com/orgmio/mio@nightly)
+          mio=$(GOPROXY=direct go mod download -json github.com/orgmio/mio@main)
           mio_version=$(jq -er .Version <<< "$mio")
           mio_mod=$(jq -er .GoMod <<< "$mio")
           quic_replace=$(go mod edit -json "$mio_mod" | jq -er '
