@@ -156,7 +156,7 @@ jobs:
           EOF
           grep -Fq 'MioLog(' mio-src/server/listen.go
           grep -Fq 'MioLog(' mio-src/server/quic.go
-          go mod edit -replace=github.com/orgmio/mio=./mio-src
+          go mod edit -replace=github.com/orgmio/mio/v2=./mio-src
           perl -i -pe '
             $_ .= "\t\"github.com/sagernet/sing-box/protocol/mio\"\n" if /"github\.com\/sagernet\/sing-box\/protocol\/mixed"/;
             $_ .= "\tmio.RegisterInbound(registry)\n" if /^[[:space:]]*socks\.RegisterInbound\(registry\)$/;
@@ -171,10 +171,10 @@ jobs:
           gofmt -w include/registry.go cmd/sing-box/main.go
           go get \
             "github.com/apernet/quic-go@$quic_version" \
-            "github.com/orgmio/mio/client@$mio_version" \
-            "github.com/orgmio/mio/command@$mio_version" \
-            "github.com/orgmio/mio/protocol@$mio_version" \
-            "github.com/orgmio/mio/server@$mio_version"
+            "github.com/orgmio/mio/v2/client@$mio_version" \
+            "github.com/orgmio/mio/v2/command@$mio_version" \
+            "github.com/orgmio/mio/v2/protocol@$mio_version" \
+            "github.com/orgmio/mio/v2/server@$mio_version"
           go test ./protocol/mio/...
 
       - name: Build!

@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orgmio/mio/client"
-	"github.com/orgmio/mio/protocol"
-	"github.com/orgmio/mio/server"
+	"github.com/orgmio/mio/v2/client"
+	"github.com/orgmio/mio/v2/protocol"
+	"github.com/orgmio/mio/v2/server"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/log"
