@@ -139,23 +139,32 @@ jobs:
           go mod edit "-replace=$quic_replace"
           mkdir -p protocol/mio
           cp mio-ci/.github/workflows/{mio.go,mio_test.go} protocol/mio/
-          # Redirect only Mio server runtime logs, keeping the Go module cache untouched.
+          # Route Mio logs per instance without changing process-wide loggers.
           cp -R "$(jq -er .Dir <<< "$mio")" mio-src
           chmod -R u+w mio-src
-          for f in mio-src/server/*.go; do
-            case "$f" in *_test.go) continue ;; esac
-            perl -i -pe '
-              /^\s*"log"\s*$/ and $_ = "";
-              s/\blog\.Printf\(/MioLog(/g;
-            ' "$f"
-          done
+          perl -i -pe '
+            $_ .= "\tLogger interface { Info(string, ...any); Warn(string, ...any) }\n" if /^type RouterConfig struct {/;
+            $_ .= "\tif cfg.Logger == nil { cfg.Logger = slog.Default() }\n" if /^func NewRouter\(cfg RouterConfig\)/;
+            s/\bslog\.(Info|Warn)\(/r.cfg.Logger.$1(/g;
+          ' mio-src/client/router.go
+          grep -Fq 'r.cfg.Logger.Info(' mio-src/client/router.go
+          grep -Fq 'r.cfg.Logger.Warn(' mio-src/client/router.go
+          perl -i -pe '
+            /^\s*"log"\s*$/ and $_ = "";
+            s/\blog\.Printf\(/MioLog(ctx, /g;
+          ' mio-src/server/{listen,quic}.go
           cat > mio-src/server/log_bridge.go <<'EOF'
           package server
-          import "log"
-          var MioLog = log.Printf
+          import "context"
+          type LogKey struct{}
+          func MioLog(ctx context.Context, format string, args ...any) {
+            if warn, ok := ctx.Value(LogKey{}).(func(string, ...any)); ok {
+              warn(format, args...)
+            }
+          }
           EOF
-          grep -Fq 'MioLog(' mio-src/server/listen.go
-          grep -Fq 'MioLog(' mio-src/server/quic.go
+          grep -Fq 'MioLog(ctx,' mio-src/server/listen.go
+          grep -Fq 'MioLog(ctx,' mio-src/server/quic.go
           go mod edit -replace=github.com/orgmio/mio/v2=./mio-src
           perl -i -pe '
             $_ .= "\t\"github.com/sagernet/sing-box/protocol/mio\"\n" if /"github\.com\/sagernet\/sing-box\/protocol\/mixed"/;

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/orgmio/mio/v2/client"
+	"github.com/orgmio/mio/v2/command"
 	"github.com/orgmio/mio/v2/protocol"
 	"github.com/orgmio/mio/v2/server"
 	"github.com/sagernet/sing-box/adapter"
@@ -28,7 +29,6 @@ import (
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
-	"github.com/sagernet/sing/service"
 	"github.com/spf13/cobra"
 )
 
@@ -307,19 +307,38 @@ func TestKeygenAndValidation(t *testing.T) {
 	}
 }
 
+func TestVersion(t *testing.T) {
+	root := &cobra.Command{Use: "sing-box"}
+	RegisterCommand(root)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"mio", "version"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "mio version "+command.Version+"\nProtocol version: "+protocol.Version+"\n" {
+		t.Fatalf("unexpected version output %q", out.String())
+	}
+}
+
 func TestLevels(t *testing.T) {
 	for _, level := range []string{"info", "warn", "error", "disabled"} {
 		t.Run(level, func(t *testing.T) {
 			var buf bytes.Buffer
-			t.Cleanup(func() { current.Store(nil) })
-			f, _ := newTestLogger(t, level, &buf)
-			configureLog(service.ContextWith[log.Factory](context.Background(), f))
-			server.MioLog("TCP %s: %s", "127.0.0.1:1234", "timeout")
-			server.MioLog("QUIC %s: %s", "127.0.0.1:5678", "read failed")
+			_, logger := newTestLogger(t, level, &buf)
+			in := &mioInbound{logger: logger}
+			ctx := in.logContext(context.Background())
+			server.MioLog(ctx, "TCP %s: %s", "127.0.0.1:1234", "timeout")
+			server.MioLog(ctx, "QUIC %s: %s", "127.0.0.1:5678", "read failed")
+			out := routerLogger{logger}
+			out.Info("QUIC path active", "rtt", time.Millisecond)
+			out.Warn("QUIC background probe failed", "err", io.EOF, "cooldown", time.Second)
 			s := buf.String()
-			want := level == "info" || level == "warn"
-			if strings.Contains(s, "TCP 127.0.0.1:1234: timeout") != want ||
-				strings.Contains(s, "QUIC 127.0.0.1:5678: read failed") != want {
+			warn := level == "info" || level == "warn"
+			if strings.Contains(s, "TCP 127.0.0.1:1234: timeout") != warn ||
+				strings.Contains(s, "QUIC 127.0.0.1:5678: read failed") != warn ||
+				strings.Contains(s, "QUIC background probe failed err=EOF cooldown=1s") != warn ||
+				strings.Contains(s, "QUIC path active rtt=1ms") != (level == "info") {
 				t.Fatalf("level=%s unexpected output %q", level, s)
 			}
 		})

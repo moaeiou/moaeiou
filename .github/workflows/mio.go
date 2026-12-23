@@ -9,8 +9,8 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/apernet/quic-go"
@@ -37,7 +37,15 @@ func RegisterCommand(root *cobra.Command) {
 		Use:   protocolType,
 		Short: "Mio utilities",
 	}
-	mio.AddCommand(command.Keygen())
+	mio.AddCommand(command.Keygen(), &cobra.Command{
+		Use:   "version",
+		Short: "Print embedded Mio and protocol versions",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "mio version %s\nProtocol version: %s\n", command.Version, command.ProtocolVersion)
+			return err
+		},
+	})
 	root.AddCommand(mio)
 }
 
@@ -89,7 +97,6 @@ func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger,
 	if destPort == 0 {
 		destPort = options.ListenPort
 	}
-	configureLog(ctx)
 	var protoSrv *protocol.Server
 	if transport == "auto" || transport == "tcp" {
 		protoSrv, err = protocol.NewServer(options.PrivateKey, func(sctx context.Context, c *protocol.Conn) error {
@@ -122,14 +129,16 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 	if stage != adapter.StartStateStart {
 		return nil
 	}
-	ctx, cancel := context.WithCancel(scope.Context())
+	ctx, cancel := context.WithCancel(h.logContext(scope.Context()))
 	var quicPC net.PacketConn
 	var quicTr *quic.Transport
 	var quicLn *quic.Listener
 	if h.tlsConf != nil {
 		pc, err := net.ListenPacket("udp", h.listenAddr)
 		if err == nil {
-			tr := &quic.Transport{Conn: pc}
+			tr := &quic.Transport{Conn: pc, ConnContext: func(ctx context.Context, _ *quic.ClientInfo) (context.Context, error) {
+				return h.logContext(ctx), nil
+			}}
 			ln, lerr := tr.Listen(h.tlsConf, protocol.DefaultQUICConfig())
 			if lerr != nil {
 				_ = tr.Close()
@@ -206,7 +215,7 @@ func RegisterOutbound(registry *outbound.Registry) {
 	outbound.Register[outboundOptions](registry, protocolType, newOutbound)
 }
 
-func newOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, options outboundOptions) (adapter.Outbound, error) {
+func newOutbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options outboundOptions) (adapter.Outbound, error) {
 	if options.Server == "" || options.ServerPort == 0 || options.Dest == "" {
 		return nil, errors.New("mio requires server, server_port and dest")
 	}
@@ -217,8 +226,8 @@ func newOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag
 	if _, err := protocol.NewClient(options.PublicKey); err != nil {
 		return nil, err
 	}
-	configureLog(ctx)
 	router, err := client.NewRouter(client.RouterConfig{
+		Logger:    routerLogger{logger},
 		Transport: transport,
 		Server:    net.JoinHostPort(options.Server, strconv.Itoa(int(options.ServerPort))),
 		Dest:      options.Dest,
@@ -507,27 +516,28 @@ func (d *packetDeadline) set(t time.Time) {
 	}
 }
 
-func init() {
-	server.MioLog = logServer
+func (h *mioInbound) logContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, server.LogKey{}, func(format string, args ...any) {
+		h.logger.WarnContext(ctx, fmt.Sprintf(format, args...))
+	})
 }
 
-type sink struct {
-	log.Factory
-	log.ContextLogger
+type routerLogger struct{ log.ContextLogger }
+
+func (l routerLogger) Info(msg string, args ...any) {
+	l.ContextLogger.Info(logMessage(msg, args))
 }
 
-var current atomic.Pointer[sink]
+func (l routerLogger) Warn(msg string, args ...any) {
+	l.ContextLogger.Warn(logMessage(msg, args))
+}
 
-func configureLog(ctx context.Context) {
-	if f := service.FromContext[log.Factory](ctx); f != nil {
-		current.Store(&sink{f, f.Logger()})
+func logMessage(msg string, args []any) string {
+	var b strings.Builder
+	b.WriteString(msg)
+	for len(args) >= 2 {
+		fmt.Fprintf(&b, " %v=%v", args[0], args[1])
+		args = args[2:]
 	}
-}
-
-func logServer(format string, args ...any) {
-	f := current.Load()
-	if f == nil || f.Level() < log.LevelWarn {
-		return
-	}
-	f.Warn(fmt.Sprintf(format, args...))
+	return b.String()
 }
