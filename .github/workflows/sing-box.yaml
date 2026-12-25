@@ -134,8 +134,8 @@ jobs:
             .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
             | "\(.Old.Path)=\(.New.Path)@\(.New.Version)"')
           quic_version=$(go mod edit -json "$mio_mod" | jq -er '
-            .Replace[] | select(.Old.Path == "github.com/apernet/quic-go")
-            | .New.Version')
+            .Require[] | select(.Path == "github.com/apernet/quic-go")
+            | .Version')
           go mod edit "-replace=$quic_replace"
           mkdir -p protocol/mio
           cp mio-ci/.github/workflows/{mio.go,mio_test.go} protocol/mio/
