@@ -61,13 +61,34 @@ func normalizeTransport(s string) (string, error) {
 	}
 }
 
+func validHost(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	host = strings.TrimSuffix(host, ".")
+	if len(host) > 253 || strings.Trim(host, "0123456789.") == "" {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type inboundOptions struct {
-	Listen     string `json:"listen,omitempty"`
-	ListenPort uint16 `json:"listen_port"`
-	Transport  string `json:"transport,omitempty"`
-	Dest       string `json:"dest"`
-	DestPort   uint16 `json:"dest_port,omitempty"`
-	PrivateKey string `json:"private_key"`
+	Listen     string  `json:"listen,omitempty"`
+	ListenPort uint16  `json:"listen_port"`
+	Transport  string  `json:"transport,omitempty"`
+	Dest       string  `json:"dest"`
+	DestPort   *uint16 `json:"dest_port,omitempty"`
+	PrivateKey string  `json:"private_key"`
 }
 
 type mioInbound struct {
@@ -86,16 +107,27 @@ func RegisterInbound(registry *inbound.Registry) {
 }
 
 func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options inboundOptions) (adapter.Inbound, error) {
-	if options.ListenPort == 0 || options.Dest == "" {
-		return nil, errors.New("mio requires listen_port and dest")
+	if options.Listen != "" {
+		if _, err := netip.ParseAddr(options.Listen); err != nil {
+			return nil, errors.New("mio listen must be an IP address")
+		}
+	}
+	if options.ListenPort == 0 {
+		return nil, errors.New("mio listen_port must be 1-65535")
+	}
+	if !validHost(options.Dest) {
+		return nil, errors.New("mio dest must be a hostname or IP address")
 	}
 	transport, err := normalizeTransport(options.Transport)
 	if err != nil {
 		return nil, err
 	}
-	destPort := options.DestPort
+	destPort := options.ListenPort
+	if options.DestPort != nil {
+		destPort = *options.DestPort
+	}
 	if destPort == 0 {
-		destPort = options.ListenPort
+		return nil, errors.New("mio dest_port must be 1-65535")
 	}
 	var protoSrv *protocol.Server
 	if transport == "auto" || transport == "tcp" {
@@ -105,6 +137,7 @@ func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger,
 		if err != nil {
 			return nil, err
 		}
+		protoSrv.SetDest(options.Dest)
 	}
 	var tlsConf *tls.Config
 	if transport == "auto" || transport == "udp" {
@@ -199,6 +232,8 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 
 type outboundOptions struct {
 	option.ServerOptions
+	PortRange string `json:"port_range,omitempty"`
+	JumpTime  string `json:"jump_time,omitempty"`
 	Transport string `json:"transport,omitempty"`
 	Dest      string `json:"dest"`
 	PublicKey string `json:"public_key"`
@@ -216,10 +251,20 @@ func RegisterOutbound(registry *outbound.Registry) {
 }
 
 func newOutbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, options outboundOptions) (adapter.Outbound, error) {
-	if options.Server == "" || options.ServerPort == 0 || options.Dest == "" {
-		return nil, errors.New("mio requires server, server_port and dest")
+	if !validHost(options.Server) {
+		return nil, errors.New("mio server must be a hostname or IP address")
+	}
+	if options.ServerPort == 0 {
+		return nil, errors.New("mio server_port must be 1-65535")
+	}
+	if !validHost(options.Dest) {
+		return nil, errors.New("mio dest must be a hostname or IP address")
 	}
 	transport, err := normalizeTransport(options.Transport)
+	if err != nil {
+		return nil, err
+	}
+	jump, err := protocol.ParsePortJump(options.PortRange, options.JumpTime)
 	if err != nil {
 		return nil, err
 	}
@@ -230,6 +275,7 @@ func newOutbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger
 		Logger:    routerLogger{logger},
 		Transport: transport,
 		Server:    net.JoinHostPort(options.Server, strconv.Itoa(int(options.ServerPort))),
+		PortJump:  jump,
 		Dest:      options.Dest,
 		PublicKey: options.PublicKey,
 	})

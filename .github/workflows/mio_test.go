@@ -277,6 +277,23 @@ func TestKeygenAndValidation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("newInbound with generated private key: %v", err)
 	}
+	zeroPort := uint16(0)
+	if _, err := newInbound(ctx, nil, logger, "in", inboundOptions{
+		ListenPort: 443,
+		Dest:       "example.test",
+		DestPort:   &zeroPort,
+		PrivateKey: priv,
+	}); err == nil {
+		t.Fatal("expected error for dest_port=0")
+	}
+	if _, err := newInbound(ctx, nil, logger, "in", inboundOptions{
+		Listen:     "not-an-ip",
+		ListenPort: 443,
+		Dest:       "example.test",
+		PrivateKey: priv,
+	}); err == nil {
+		t.Fatal("expected error for invalid listen IP")
+	}
 	if _, err := newInbound(ctx, nil, logger, "in", inboundOptions{
 		ListenPort: 443,
 		Transport:  "bad",
@@ -288,14 +305,35 @@ func TestKeygenAndValidation(t *testing.T) {
 
 	ob, err := newOutbound(ctx, nil, logger, "out", outboundOptions{
 		ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: 443},
+		PortRange:     "20000-20010",
+		JumpTime:      "30s-60s",
 		Transport:     "udp",
 		Dest:          "example.test",
 		PublicKey:     pub,
 	})
 	if err != nil {
-		t.Fatalf("newOutbound with generated public key: %v", err)
+		t.Fatalf("newOutbound with generated public key and port jump: %v", err)
 	}
 	_ = ob.(*mioOutbound).router.Close()
+
+	if _, err := newOutbound(ctx, nil, logger, "out", outboundOptions{
+		ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: 443},
+		JumpTime:      "30s",
+		Transport:     "udp",
+		Dest:          "example.test",
+		PublicKey:     pub,
+	}); err == nil {
+		t.Fatal("expected error for jump_time without port_range")
+	}
+	if _, err := newOutbound(ctx, nil, logger, "out", outboundOptions{
+		ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: 443},
+		PortRange:     "500-400",
+		Transport:     "udp",
+		Dest:          "example.test",
+		PublicKey:     pub,
+	}); err == nil {
+		t.Fatal("expected error for invalid port_range")
+	}
 
 	if _, err := newOutbound(ctx, nil, logger, "out", outboundOptions{
 		ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: 443},

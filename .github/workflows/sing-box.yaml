@@ -2,7 +2,7 @@ name: And find out want to do(sing-box)
 
 on:
   schedule:
-    - cron: '0 */4 * * *'
+    - cron: '0 */12 * * *'
   push:
   workflow_dispatch:
 
@@ -191,7 +191,7 @@ jobs:
         run: |
           perl -i -pe 's/GOOS=\$\(GOHOSTOS\) GOARCH=\$\(GOHOSTARCH\) go run/GOOS=\$(GOHOSTOS) GOARCH=\$(GOHOSTARCH) GOAMD64= GOARM64= go run/' ./Makefile
           VALE=$(go run ./cmd/internal/read_tag)
-          ${{ matrix.extra }} TAGS="${{ matrix.tag }}" VERSION="$VALE" make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+          ${{ matrix.extra }} TAGS="${{ matrix.tag }}" VERSION="$VALE" make -j$(nproc)
           mv ./sing-box* ./sing-box-${{ matrix.branch }}-${{ matrix.nickname }}
 
       - name: UPX!
