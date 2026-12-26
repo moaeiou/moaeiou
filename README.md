@@ -1,6 +1,8 @@
-# 👋 Hola, Soy MoAEIOU
+# 👋 你好，我是 MoAEIOU
 
-## Conexión
+一个喜欢编程和音乐的死宅。
+
+## 联系方式
 
 GPG Hash(ECC Last Change:2026-12-10): `6C4D5C8D256D8956D176A1FF22CE99CEDC7E3E47`
 
@@ -14,18 +16,8 @@ GPG Hash(ECC Last Change:2026-12-10): `6C4D5C8D256D8956D176A1FF22CE99CEDC7E3E47`
 [YouTube](https://www.youtube.com/@user-pcj600)
 [Spotify](https://open.spotify.com/user/31rmv5v2776nx5kc234ljd55ubnq?si=310578bf5fed45c7)
 
-## GitHub Información
+## 吹牛逼板块
 
 [![GitHub Stats](https://github-stats-extended.vercel.app/api?username=moaeiou&rank_icon=github&show=reviews%2Cdiscussions_started%2Cdiscussions_answered%2Cprs_merged%2Cprs_merged_percentage%2Cprs_commented%2Cprs_reviewed%2Cissues_commented%2Ccontributions%2Call_time_contribs&show_icons=true&include_all_commits=true&theme=light_github)](https://github-stats-extended.vercel.app/api?username=moaeiou&rank_icon=github&show=reviews%2Cdiscussions_started%2Cdiscussions_answered%2Cprs_merged%2Cprs_merged_percentage%2Cprs_commented%2Cprs_reviewed%2Cissues_commented%2Ccontributions%2Call_time_contribs&show_icons=true&include_all_commits=true&theme=light_github)
 
-## Habilidades
-
 ![Skills](https://skillicons.dev/icons?i=nginx,astro,vite,html,css,typescript,javascript,php,docker,mysql,pnpm,golang,cpp,cs,git,github,cloudflare,workers,gmail,linux,arch,debian,ubuntu)
-
-## Descargar
-
-### Logo
-
-[Our logos](https://github.com/moaeiou/moaeiou/tree/main/logos)
-
-Copyright MoAEIOU All rights reserved.

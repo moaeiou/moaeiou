@@ -99,6 +99,8 @@ type mioInbound struct {
 	transport  string
 	protoSrv   *protocol.Server
 	tlsConf    *tls.Config
+	privateKey string
+	certHash   []byte
 	logger     log.ContextLogger
 }
 
@@ -140,8 +142,13 @@ func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger,
 		protoSrv.SetDest(options.Dest)
 	}
 	var tlsConf *tls.Config
+	var certHash []byte
 	if transport == "auto" || transport == "udp" {
 		tlsConf, err = protocol.QUICServerTLS(options.PrivateKey, options.Dest)
+		if err != nil {
+			return nil, err
+		}
+		certHash, err = protocol.QUICServerCertHash(tlsConf)
 		if err != nil {
 			return nil, err
 		}
@@ -154,6 +161,8 @@ func newInbound(ctx context.Context, _ adapter.Router, logger log.ContextLogger,
 		transport:  transport,
 		protoSrv:   protoSrv,
 		tlsConf:    tlsConf,
+		privateKey: options.PrivateKey,
+		certHash:   certHash,
 		logger:     logger,
 	}, nil
 }
@@ -209,7 +218,7 @@ func (h *mioInbound) Start(stage adapter.StartStage, scope *adapter.Scope) error
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := server.ServeQUIC(ctx, quicLn, h.dest, h.destAddr, nil)
+			err := server.ServeQUIC(ctx, quicLn, h.dest, h.destAddr, h.privateKey, h.certHash, nil)
 			if err != nil && ctx.Err() == nil {
 				if h.transport == "auto" {
 					h.logger.WarnContext(ctx, "mio QUIC inbound stopped, continuing with TCP only: ", err)
