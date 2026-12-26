@@ -1,14 +1,16 @@
-# 👋Hola, Soy MoAEIOU
+# 👋 Hola, Soy MoAEIOU
 
 ## Conexión
+
+GPG Hash(ECC Last Change:2026-12-10): `6C4D5C8D256D8956D176A1FF22CE99CEDC7E3E47`
 
 [Telegram](https://telegram.me/flancism0)
 [E-Mail:me@867678.xyz](mailto:me@867678.xyz)
 
-[GitHub](https://github.com/moaeiou)
 [WebSite](https://867678.xyz/)
-[Bluesky](https://bsky.app/profile/867678.xyz)
+[GitHub](https://github.com/moaeiou)
 [FuckXter](https://fuckxter.site/user/com0loquieras)
+[Bluesky](https://bsky.app/profile/867678.xyz)
 [YouTube](https://www.youtube.com/@user-pcj600)
 [Spotify](https://open.spotify.com/user/31rmv5v2776nx5kc234ljd55ubnq?si=310578bf5fed45c7)
 
@@ -26,16 +28,4 @@
 
 [Our logos](https://github.com/moaeiou/moaeiou/tree/main/logos)
 
-Copyright MoAEIOU All rights reserved. Licensed under the [MoPL](https://867678.xyz/docs/mopl)
-
-### GPG Keys
-
-GPG Hash(ECC Last Change:2026-12-10): `6C4D5C8D256D8956D176A1FF22CE99CEDC7E3E47`
-
-[View revoked certificates](https://github.com/moaeiou/moaeiou/tree/main/revocs)
-
-## Muchas gracias
-
-Compañías(BTW: I use cloudflare from `2021/11/23`!): <https://spaceship.com> <https://cloudflare.com> <https://github.com> <https://google.com> <https://chatgpt.com> <https://claude.ai> <https://colocrossing.com>
-
-Organizares: <https://nginx.org> <https://kernel.org> <https://kde.org> <https://immortalwrt.org> <https://openwrt.org>
+Copyright MoAEIOU All rights reserved.
